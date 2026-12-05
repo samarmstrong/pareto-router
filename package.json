@@ -14,6 +14,7 @@
     "url": "https://github.com/samarmstrong/pareto-router/issues"
   },
   "files": [
+    "dist",
     "src",
     "skills",
     "assets/pareto-picker.png",
@@ -30,13 +31,19 @@
     "opencode"
   ],
   "bin": {
-    "pareto-router": "./src/adapters/cli/index.ts",
-    "pareto-router-mcp": "./src/adapters/mcp/index.ts"
+    "pareto-router": "./dist/adapters/cli/index.js",
+    "pareto-router-mcp": "./dist/adapters/mcp/index.js"
   },
   "exports": {
-    ".": "./src/core/index.ts",
+    ".": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
+    },
     "./pi": "./src/adapters/pi/index.ts",
-    "./opencode": "./src/adapters/opencode/index.ts"
+    "./opencode": {
+      "types": "./dist/adapters/opencode/index.d.ts",
+      "import": "./dist/adapters/opencode/index.js"
+    }
   },
   "pi": {
     "extensions": [
@@ -48,7 +55,7 @@
     "image": "https://raw.githubusercontent.com/samarmstrong/pareto-router/main/assets/pareto-picker.png"
   },
   "engines": {
-    "node": ">=22.6.0"
+    "node": ">=20.0.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
@@ -56,13 +63,27 @@
     "@earendil-works/pi-tui": "*"
   },
   "peerDependenciesMeta": {
-    "@earendil-works/pi-ai": { "optional": true },
-    "@earendil-works/pi-coding-agent": { "optional": true },
-    "@earendil-works/pi-tui": { "optional": true }
+    "@earendil-works/pi-ai": {
+      "optional": true
+    },
+    "@earendil-works/pi-coding-agent": {
+      "optional": true
+    },
+    "@earendil-works/pi-tui": {
+      "optional": true
+    }
   },
   "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "tsc -p tsconfig.build.json && node scripts/postbuild.mjs",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "test": "node --test test/*.test.ts",
-    "route": "node ./src/adapters/cli/index.ts",
-    "mcp": "node ./src/adapters/mcp/index.ts"
+    "prepublishOnly": "npm run clean && npm run build && npm test",
+    "route": "node ./dist/adapters/cli/index.js",
+    "mcp": "node ./dist/adapters/mcp/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
   }
 }

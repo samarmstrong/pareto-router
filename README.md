@@ -46,7 +46,7 @@ src/
 skills/pareto-router/      # Skill for T3 Code / Pi / Claude Code
 ```
 
-Requires **Node >= 22.6** (uses native TypeScript execution; zero build step, zero npm dependencies).
+Zero runtime dependencies; works on **Node >= 20** via compiled `dist/` binaries (`npx`) and directly via Pi’s `jiti` loader.
 
 ---
 
@@ -55,9 +55,9 @@ Requires **Node >= 22.6** (uses native TypeScript execution; zero build step, ze
 ### 1. Pi Package
 
 ```bash
-pi install ~/pareto-router
-# or from git once pushed:
-# pi install git:github.com/<you>/pareto-router
+pi install npm:pareto-router
+# or directly from GitHub:
+pi install git:github.com/samarmstrong/pareto-router
 ```
 
 Inside Pi:
@@ -70,25 +70,25 @@ Inside Pi:
 ### 2. Standalone CLI
 
 ```bash
-./src/adapters/cli/index.ts                          # Default 40/40/20 route
-./src/adapters/cli/index.ts --preset hard --min-perf 82
-./src/adapters/cli/index.ts compare --pool subs
-./src/adapters/cli/index.ts inspect gemini-4-neon
-./src/adapters/cli/index.ts park fable 7d
-./src/adapters/cli/index.ts limits
-./src/adapters/cli/index.ts --json
+npx -y pareto-router                                 # Default 40/40/20 route
+npx -y pareto-router --preset hard --min-perf 82
+npx -y pareto-router compare --pool subs
+npx -y pareto-router inspect gemini-4-neon
+npx -y pareto-router park fable 7d
+npx -y pareto-router limits
+npx -y pareto-router --json
 ```
 
 ### 3. MCP Server (T3 Code, Claude Code, OpenCode, Cursor)
 
-Register stdio MCP command:
+Register the stdio MCP server with zero cloning:
 
 ```json
 {
   "mcpServers": {
     "pareto-router": {
-      "command": "node",
-      "args": ["/Users/armstrongflg/pareto-router/src/adapters/mcp/index.ts"]
+      "command": "npx",
+      "args": ["-y", "--package=pareto-router", "pareto-router-mcp"]
     }
   }
 }
@@ -101,7 +101,9 @@ Tools exposed: `pareto_route`, `pareto_inspect`, `pareto_park`, `pareto_unpark`,
 ## Development
 
 ```bash
-npm test   # Fast offline test suite (node --test)
+npm install
+npm run build   # Emit dist/ JS + .d.ts (for npx / Node 20+)
+npm test        # Fast offline test suite (node --test)
 ```
 
 ---

@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
+    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
+    "declaration": true,
+    "sourceMap": false,
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": [
+    "src/core/**/*.ts",
+    "src/adapters/cli/**/*.ts",
+    "src/adapters/mcp/**/*.ts",
+    "src/adapters/opencode/**/*.ts"
+  ],
+  "exclude": ["src/adapters/pi/**/*.ts", "test/**/*.ts"]
+}

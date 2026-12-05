@@ -12,9 +12,9 @@ Use `pareto-router` (via MCP tools if mounted, or via CLI) whenever you need to 
 Prefer the MCP tool `pareto_route` when available; otherwise run the CLI with `--json`:
 
 ```bash
-node ~/pareto-router/src/adapters/cli/index.ts route --preset balanced --json
-node ~/pareto-router/src/adapters/cli/index.ts route --preset hard --min-perf 82 --json
-node ~/pareto-router/src/adapters/cli/index.ts route --weights 60,20,20 --pool subs --json
+npx -y pareto-router route --preset balanced --json
+npx -y pareto-router route --preset hard --min-perf 82 --json
+npx -y pareto-router route --weights 60,20,20 --pool subs --json
 ```
 
 Presets (Performance / Cost / Time):
@@ -34,15 +34,15 @@ Cooldowns live in `~/.pareto-router/limits.json` and are shared across Pi, CLI, 
 
 ```bash
 # Model-specific weekly cap (e.g. Fable)
-node ~/pareto-router/src/adapters/cli/index.ts park fable 7d
+npx -y pareto-router park fable 7d
 
 # Provider 5-hour session cap (auto-fails over to next sub in the same tier)
-node ~/pareto-router/src/adapters/cli/index.ts park claude-code 5h
-node ~/pareto-router/src/adapters/cli/index.ts park codex 5h
+npx -y pareto-router park claude-code 5h
+npx -y pareto-router park codex 5h
 
 # Inspect active cooldowns or clear them
-node ~/pareto-router/src/adapters/cli/index.ts limits
-node ~/pareto-router/src/adapters/cli/index.ts unpark all
+npx -y pareto-router limits
+npx -y pareto-router unpark all
 ```
 
 ## Mapping to T3 Code `delegate_task`
