@@ -5,6 +5,7 @@
  * same shared Pareto engine and cross-harness cooldown store.
  */
 
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import {
 	EFFORT_ORDER,
@@ -18,9 +19,18 @@ import {
 	type Weights,
 } from "../../core/index.ts";
 
+function readPackageVersion(): string {
+	try {
+		const raw = readFileSync(new URL("../../../package.json", import.meta.url), "utf-8");
+		return String(JSON.parse(raw).version ?? "0.0.0");
+	} catch {
+		return "0.0.0";
+	}
+}
+
 const SERVER_INFO = {
 	name: "pareto-router",
-	version: "0.1.0",
+	version: readPackageVersion(),
 };
 
 const TOOLS = [

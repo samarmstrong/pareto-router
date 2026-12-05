@@ -1,6 +1,6 @@
 {
   "name": "pareto-router",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Agentic-coding Pareto router across AI harnesses & providers (BenchLM + Epoch AI effort curves + OpenCode Go + 5h/7d cooldown failover)",
   "type": "module",
   "license": "MIT",
