@@ -8,7 +8,7 @@
   "homepage": "https://github.com/samarmstrong/pareto-router#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/samarmstrong/pareto-router.git"
+    "url": "git+https://github.com/samarmstrong/pareto-router.git"
   },
   "bugs": {
     "url": "https://github.com/samarmstrong/pareto-router/issues"
@@ -31,8 +31,8 @@
     "opencode"
   ],
   "bin": {
-    "pareto-router": "./dist/adapters/cli/index.js",
-    "pareto-router-mcp": "./dist/adapters/mcp/index.js"
+    "pareto-router": "dist/adapters/cli/index.js",
+    "pareto-router-mcp": "dist/adapters/mcp/index.js"
   },
   "exports": {
     ".": {
