@@ -4,6 +4,23 @@
   "description": "Agentic-coding Pareto router across AI harnesses & providers (BenchLM + Epoch AI effort curves + OpenCode Go + 5h/7d cooldown failover)",
   "type": "module",
   "license": "MIT",
+  "author": "Sam Armstrong",
+  "homepage": "https://github.com/samarmstrong/pareto-router#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/samarmstrong/pareto-router.git"
+  },
+  "bugs": {
+    "url": "https://github.com/samarmstrong/pareto-router/issues"
+  },
+  "files": [
+    "src",
+    "skills",
+    "assets/pareto-picker.png",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "keywords": [
     "pi-package",
     "ai-router",
@@ -27,7 +44,8 @@
     ],
     "skills": [
       "./skills"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/samarmstrong/pareto-router/main/assets/pareto-picker.png"
   },
   "engines": {
     "node": ">=22.6.0"
@@ -43,6 +61,7 @@
     "@earendil-works/pi-tui": { "optional": true }
   },
   "scripts": {
+    "test": "node --test test/*.test.ts",
     "route": "node ./src/adapters/cli/index.ts",
     "mcp": "node ./src/adapters/mcp/index.ts"
   }

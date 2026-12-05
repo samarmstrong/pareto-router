@@ -2,6 +2,8 @@
 
 Zero-dependency, **reasoning-effort-aware Pareto router for agentic coding** with one shared core (`src/core/`) powering native harness adapters:
 
+![Pareto Stack Router TUI Picker in Pi](./assets/pareto-picker.png)
+
 - **Pi Extension** (`src/adapters/pi/`) — installable Pi package (`pi install`) with `/pareto` interactive TUI picker, `Ctrl+Shift+R`, `--pareto` flag, atomic `setModel` + `setThinkingLevel`, and automatic `after_provider_response` 429 cooldown failover.
 - **MCP Server** (`src/adapters/mcp/`) — zero-dependency stdio MCP server exposing `pareto_route`, `pareto_inspect`, `pareto_park`, `pareto_unpark`, and `pareto_limits` for **T3 Code**, Claude Code, OpenCode, or Cursor.
 - **Standalone CLI** (`src/adapters/cli/`) — terminal & JSON interface (`pareto-router`).
@@ -93,6 +95,14 @@ Register stdio MCP command:
 ```
 
 Tools exposed: `pareto_route`, `pareto_inspect`, `pareto_park`, `pareto_unpark`, `pareto_limits`.
+
+---
+
+## Development
+
+```bash
+npm test   # Fast offline test suite (node --test)
+```
 
 ---
 
