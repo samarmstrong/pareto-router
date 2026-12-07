@@ -57,6 +57,125 @@ export interface PoolConfig {
 	excludeEfforts?: ThinkingLevel[];
 }
 
+export type AutoRouteMode = "off" | "shadow" | "effort-only" | "auto";
+
+export type TaskClass = "mechanical" | "standard" | "hard";
+
+export type SwitchDecisionMode =
+	| "cold-route"
+	| "stay-same"
+	| "effort-shift"
+	| "shared-cache-switch"
+	| "cold-switch";
+
+export interface SessionContext {
+	currentProvider?: string;
+	currentModelId?: string;
+	currentEffort?: ThinkingLevel;
+	/** Warm context size in tokens (0 or undefined = cold start / post-compaction). */
+	contextTokens?: number;
+	/** Optional override for model groups that share prompt-cache prefixes on the same provider. */
+	sharedCacheGroups?: string[][];
+}
+
+export interface AutoRouteConfig {
+	mode: AutoRouteMode;
+	/** Minimum calibrated P(mechanical) required before downgrading (default 0.90). */
+	mechanicalThreshold: number;
+	/** Calibrated P(hard) threshold to escalate to hard preset (default 0.55). */
+	hardThreshold: number;
+	/** Calibrated P(is_correction) threshold that forces escalation to hard (default 0.70). */
+	correctionThreshold: number;
+	/** Optional minPerf floor applied on hard/escalated turns. */
+	hardMinPerf: number | null;
+	/** Optional preferred classifier model (e.g. "opencode-go/jev-1.14" or "typesafe/jev-latest"). */
+	classifierModel: string | null;
+	/** Optional custom System One REST URL (defaults to TypeSafe or OpenCode Go when keys are present). */
+	systemOneUrl: string | null;
+	/** Groups of model IDs that share prompt-cache prefixes within the same provider. */
+	sharedCacheGroups: string[][];
+	/** Whether to persist shadow/auto turn telemetry to ~/.pareto-router/telemetry.jsonl. */
+	telemetryEnabled: boolean;
+}
+
+export interface TaskClassification {
+	taskClass: TaskClass;
+	confidence: number;
+	probabilities: Record<TaskClass, number>;
+	isCorrection: boolean;
+	correctionConfidence: number;
+	source: string;
+	latencyMs: number;
+}
+
+export interface AutoRouteDirective {
+	effectiveClass: TaskClass;
+	reason: string;
+	preset: string;
+	weights: Weights;
+	minPerf?: number;
+	maxEffort?: ThinkingLevel;
+	allowModelSwitch: boolean;
+}
+
+export interface TurnTelemetryEntry {
+	id: string;
+	timestamp: string;
+	sessionId: string;
+	turnIndex: number;
+	mode: AutoRouteMode;
+	promptPreview: string;
+	contextTokens: number;
+	classification: TaskClassification;
+	directive: {
+		effectiveClass: TaskClass;
+		preset: string;
+		reason: string;
+	};
+	actual: {
+		provider: string;
+		modelId: string;
+		effort: ThinkingLevel;
+		inputTokens: number;
+		outputTokens: number;
+		cacheReadTokens: number;
+		costUsd: number;
+		wallSec: number;
+		hadError: boolean;
+	};
+	recommended: {
+		provider: string;
+		modelId: string;
+		effort: ThinkingLevel;
+		decisionMode: SwitchDecisionMode;
+		cacheMissPenaltyUsd: number;
+		estCostUsd: number | null;
+		estTimeSec: number;
+		perfScore: number;
+	} | null;
+	counterfactualDeltaUsd: number | null;
+	nextTurnWasCorrection?: boolean;
+}
+
+export interface TelemetrySummary {
+	totalTurns: number;
+	sinceIso: string | null;
+	byClass: Record<TaskClass, number>;
+	highConfMechanicalCount: number;
+	byDecisionMode: Record<SwitchDecisionMode, number>;
+	totalActualCostUsd: number;
+	totalCounterfactualCostUsd: number;
+	estimatedSavingsUsd: number;
+	estimatedSavingsPct: number;
+	cacheMissesAvoided: number;
+	correctionStats: {
+		evaluatedTurns: number;
+		overallCorrectionRatePct: number;
+		downgradeTurns: number;
+		downgradeCorrectionRatePct: number;
+	};
+}
+
 export interface ParetoConfig {
 	weights: Weights;
 	presets: Record<string, Weights>;
@@ -64,6 +183,7 @@ export interface ParetoConfig {
 	defaultMinPerf: number | null;
 	softLimitAvoidPct: number;
 	autoFallbackOn429: boolean;
+	autoRoute: AutoRouteConfig;
 	taskProfile: TaskProfile;
 	agenticBenchmarks: Record<string, BenchmarkSpec>;
 	priorShrinkageWeight: number;
@@ -158,6 +278,8 @@ export interface Candidate<TRef = unknown> {
 	effectiveCost: number;
 	costLabel: string;
 	taskUsd: number | null;
+	cacheMissPenaltyUsd: number;
+	decisionMode: SwitchDecisionMode;
 	tps: number | null;
 	ttft: number | null;
 	estTimeSec: number;
@@ -175,8 +297,10 @@ export interface RouteOptions {
 	poolFilter?: string;
 	minPerf?: number;
 	efforts?: ThinkingLevel[];
+	maxEffort?: ThinkingLevel;
 	frontierOnly?: boolean;
 	nowUtc?: Date;
+	session?: SessionContext;
 }
 
 export interface RouteResult<TRef = unknown> {

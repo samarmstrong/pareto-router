@@ -6,9 +6,14 @@ import { describe, it } from "node:test";
 import { deflateRawSync } from "node:zlib";
 import {
 	BenchLMIndex,
-	makeDefaultConfig,
+	classifyHeuristic,
+	evaluateCacheSwitch,
 	LimitStore,
+	makeDefaultConfig,
 	ParetoEngine,
+	parseClassifierAnswers,
+	resolveAutoRouteDirective,
+	TelemetryStore,
 	type ModelDescriptor,
 	type RawDataset,
 } from "../src/core/index.ts";
@@ -65,6 +70,7 @@ function buildTestZip(entries: Record<string, string>): Buffer {
 function makeFixtureDataset(opts: { includeEpochZip?: boolean; goUsage?: Record<string, any> | null } = {}): RawDataset {
 	const epochCsv = [
 		"Model version,Reasoning level,Score,Cost per task,Tokens per task",
+		"claude-opus-5-5_low,low,0.430,1.10,22000",
 		"claude-opus-5-5_high,high,0.545,3.87,56000",
 		"claude-opus-5-5_max,max,0.560,7.90,140000",
 		"claude-sonnet-5-5_high,high,0.470,2.40,95000",
@@ -376,6 +382,226 @@ describe("pareto-router core", () => {
 			assert.equal(routed.selected?.model.provider, "claude-code");
 			assert.equal(routed.selected?.model.id, "claude-opus-5-5");
 			assert.equal(routed.parkedModels.length, 1);
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	});
+
+	it("accounts for prompt-cache misses mid-session and preserves shared-cache families", () => {
+		const cfg = makeDefaultConfig("pi");
+		const ds = makeFixtureDataset();
+		const eng = new ParetoEngine(ds, cfg);
+		const models: ModelDescriptor[] = [
+			{ provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5", reasoning: true },
+			{ provider: "anthropic", id: "claude-fable-5-2", name: "Claude Fable 5.2", reasoning: true },
+			{ provider: "google-vertex", id: "gemini-4-neon", name: "Gemini 4 Neon", reasoning: true },
+		];
+
+		// 1. Warm at 180k context on Opus -> on a mechanical turn (stretch + maxEffort: low),
+		// staying on Opus and dropping effort incurs $0 cache miss, while switching to Neon pays cold prefill.
+		const warmRes = eng.route(models, {
+			weights: cfg.presets.stretch,
+			poolFilter: "payg",
+			maxEffort: "low",
+			session: {
+				currentProvider: "anthropic",
+				currentModelId: "claude-opus-5-5",
+				currentEffort: "xhigh",
+				contextTokens: 180_000,
+			},
+		});
+		const warmList = warmRes.poolRankings.get("payg") ?? [];
+		const warmOpus = warmList.find((c) => c.model.id === "claude-opus-5-5")!;
+		const warmFable = warmList.find((c) => c.model.id === "claude-fable-5-2")!;
+		const coldNeon = warmList.find((c) => c.model.id === "gemini-4-neon")!;
+		assert.equal(warmOpus.decisionMode, "effort-shift");
+		assert.equal(warmOpus.effort, "low");
+		assert.equal(warmOpus.cacheMissPenaltyUsd, 0);
+		assert.equal(warmFable.decisionMode, "shared-cache-switch");
+		assert.equal(warmFable.cacheMissPenaltyUsd, 0);
+		assert.equal(coldNeon.decisionMode, "cold-switch");
+		assert.ok(coldNeon.cacheMissPenaltyUsd > 0.15, `expected cold Neon penalty > $0.15, got ${coldNeon.cacheMissPenaltyUsd}`);
+		assert.equal(warmRes.selected?.model.id, "claude-opus-5-5");
+
+		// 2. Shared cache family (Anthropic Fable <-> Opus) incurs zero cache miss penalty
+		const sharedEval = evaluateCacheSwitch({
+			session: {
+				currentProvider: "anthropic",
+				currentModelId: "claude-fable-5-2",
+				currentEffort: "xhigh",
+				contextTokens: 150_000,
+			},
+			targetProvider: "anthropic",
+			targetModelId: "claude-opus-5-5",
+			targetEffort: "high",
+			targetInputPrice: 5,
+			targetCacheReadPrice: 0.5,
+		});
+		assert.equal(sharedEval.decisionMode, "shared-cache-switch");
+		assert.equal(sharedEval.cacheMissPenaltyUsd, 0);
+
+		// 3. Early/cold session (0 context) switches freely with zero penalty
+		const coldRes = eng.route(models, {
+			weights: cfg.presets.balanced,
+			poolFilter: "payg",
+			session: {
+				currentProvider: "anthropic",
+				currentModelId: "claude-opus-5-5",
+				currentEffort: "xhigh",
+				contextTokens: 0,
+			},
+		});
+		assert.equal(coldRes.selected?.model.id, "gemini-4-neon");
+		assert.equal(coldRes.selected?.decisionMode, "cold-route");
+	});
+
+	it("enforces asymmetric confidence gating and error/correction escalation", () => {
+		const cfg = makeDefaultConfig("pi");
+
+		// 1. Sub-threshold mechanical (P=0.85 < 0.90) -> held back at standard
+		const borderline = parseClassifierAnswers(
+			{
+				task_class: {
+					choice: "mechanical",
+					probabilities: { mechanical: 0.85, standard: 0.14, hard: 0.01 },
+				},
+				is_correction: { noul: 0.02 },
+			},
+			"systemone:jev-1.14",
+			180,
+		);
+		const d1 = resolveAutoRouteDirective(borderline, cfg);
+		assert.equal(d1.effectiveClass, "standard");
+		assert.equal(d1.maxEffort, undefined);
+
+		// 2. High-confidence mechanical (P=0.94 >= 0.90) -> downgrades with maxEffort=low
+		const confidentMech = parseClassifierAnswers(
+			{
+				task_class: {
+					choice: "mechanical",
+					probabilities: { mechanical: 0.94, standard: 0.05, hard: 0.01 },
+				},
+				is_correction: { probability: 0.01 },
+			},
+			"pi-classifier:opencode-go/jev-1.14",
+			150,
+		);
+		const d2 = resolveAutoRouteDirective(confidentMech, cfg);
+		assert.equal(d2.effectiveClass, "mechanical");
+		assert.equal(d2.preset, "stretch");
+		assert.equal(d2.maxEffort, "low");
+
+		// 3. Correction or previous error overrides even high-confidence mechanical -> escalates to hard
+		const corrected = parseClassifierAnswers(
+			{
+				task_class: {
+					choice: "mechanical",
+					probabilities: { mechanical: 0.96, standard: 0.03, hard: 0.01 },
+				},
+				is_correction: { noul: 0.88 },
+			},
+			"systemone:jev-1.14",
+			160,
+		);
+		const d3 = resolveAutoRouteDirective(corrected, cfg);
+		assert.equal(d3.effectiveClass, "hard");
+		assert.equal(d3.preset, "hard");
+
+		const afterErr = resolveAutoRouteDirective(confidentMech, cfg, { previousTurnHadError: true });
+		assert.equal(afterErr.effectiveClass, "hard");
+
+		// 4. Heuristic fallback stays conservative on ambiguous prompts, flags obvious mechanical/correction
+		const hMech = classifyHeuristic({ prompt: "yes, commit and push" });
+		assert.equal(hMech.taskClass, "mechanical");
+		assert.ok(hMech.confidence >= 0.9);
+
+		const hAmbig = classifyHeuristic({ prompt: "make the sidebar behave better on mobile" });
+		assert.equal(hAmbig.taskClass, "standard");
+		assert.ok(hAmbig.confidence < 0.9);
+	});
+
+	it("records shadow telemetry and attributes next-turn corrections accurately", () => {
+		const tmp = mkdtempSync(join(tmpdir(), "pareto-telemetry-"));
+		const telFile = join(tmp, "telemetry.jsonl");
+		try {
+			const store = new TelemetryStore(telFile);
+			const baseCls = {
+				probabilities: { mechanical: 0.05, standard: 0.85, hard: 0.1 },
+				source: "heuristic",
+				latencyMs: 1,
+			};
+
+			store.append({
+				id: "s1:1",
+				timestamp: new Date().toISOString(),
+				sessionId: "s1",
+				turnIndex: 1,
+				mode: "shadow",
+				promptPreview: "implement cache helper",
+				contextTokens: 0,
+				classification: { ...baseCls, taskClass: "standard", confidence: 0.85, isCorrection: false, correctionConfidence: 0.05 },
+				directive: { effectiveClass: "standard", preset: "balanced", reason: "standard" },
+				actual: { provider: "anthropic", modelId: "claude-opus-5-5", effort: "high", inputTokens: 4000, outputTokens: 1200, cacheReadTokens: 0, costUsd: 0.25, wallSec: 40, hadError: false },
+				recommended: { provider: "google-vertex", modelId: "gemini-4-neon", effort: "medium", decisionMode: "cold-route", cacheMissPenaltyUsd: 0, estCostUsd: 0.08, estTimeSec: 30, perfScore: 79.7 },
+				counterfactualDeltaUsd: 0.17,
+			});
+
+			store.append({
+				id: "s1:2",
+				timestamp: new Date().toISOString(),
+				sessionId: "s1",
+				turnIndex: 2,
+				mode: "shadow",
+				promptPreview: "commit and push",
+				contextTokens: 120_000,
+				classification: {
+					taskClass: "mechanical",
+					confidence: 0.95,
+					probabilities: { mechanical: 0.95, standard: 0.04, hard: 0.01 },
+					isCorrection: false,
+					correctionConfidence: 0.02,
+					source: "systemone:jev-1.14",
+					latencyMs: 190,
+				},
+				directive: { effectiveClass: "mechanical", preset: "stretch", reason: "mechanical" },
+				actual: { provider: "anthropic", modelId: "claude-opus-5-5", effort: "xhigh", inputTokens: 120000, outputTokens: 2500, cacheReadTokens: 118000, costUsd: 0.18, wallSec: 55, hadError: false },
+				recommended: { provider: "anthropic", modelId: "claude-opus-5-5", effort: "low", decisionMode: "effort-shift", cacheMissPenaltyUsd: 0, estCostUsd: 0.07, estTimeSec: 12, perfScore: 68.5 },
+				counterfactualDeltaUsd: 0.11,
+			});
+
+			// Turn 3 is a user correction of Turn 2
+			store.append({
+				id: "s1:3",
+				timestamp: new Date().toISOString(),
+				sessionId: "s1",
+				turnIndex: 3,
+				mode: "shadow",
+				promptPreview: "no, undo that commit you included a debug file",
+				contextTokens: 125_000,
+				classification: {
+					taskClass: "hard",
+					confidence: 0.8,
+					probabilities: { mechanical: 0.02, standard: 0.18, hard: 0.8 },
+					isCorrection: true,
+					correctionConfidence: 0.91,
+					source: "systemone:jev-1.14",
+					latencyMs: 210,
+				},
+				directive: { effectiveClass: "hard", preset: "hard", reason: "correction" },
+				actual: { provider: "anthropic", modelId: "claude-opus-5-5", effort: "high", inputTokens: 125000, outputTokens: 900, cacheReadTokens: 120000, costUsd: 0.10, wallSec: 20, hadError: false },
+				recommended: { provider: "anthropic", modelId: "claude-opus-5-5", effort: "high", decisionMode: "stay-same", cacheMissPenaltyUsd: 0, estCostUsd: 0.10, estTimeSec: 20, perfScore: 82.2 },
+				counterfactualDeltaUsd: 0,
+			});
+
+			const summary = store.summarize();
+			assert.equal(summary.totalTurns, 3);
+			assert.equal(summary.highConfMechanicalCount, 1);
+			assert.equal(summary.cacheMissesAvoided, 2); // turns 2 & 3 stayed warm
+			assert.ok(Math.abs(summary.estimatedSavingsUsd - 0.28) < 0.001);
+			assert.equal(summary.correctionStats.evaluatedTurns, 2); // turn 1 -> 2 (not corrected), turn 2 -> 3 (corrected)
+			assert.equal(summary.correctionStats.overallCorrectionRatePct, 50);
+			assert.equal(summary.correctionStats.downgradeTurns, 1);
+			assert.equal(summary.correctionStats.downgradeCorrectionRatePct, 100);
 		} finally {
 			rmSync(tmp, { recursive: true, force: true });
 		}

@@ -8,13 +8,18 @@
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import {
+	classifyTask,
 	EFFORT_ORDER,
 	formatRemaining,
 	LimitStore,
 	loadConfig,
 	loadDatasets,
 	ParetoEngine,
+	resolveAutoRouteDirective,
 	serializeCandidate,
+	type SessionContext,
+	type TaskClassification,
+	TelemetryStore,
 	type ThinkingLevel,
 	type Weights,
 } from "../../core/index.ts";
@@ -72,6 +77,31 @@ const TOOLS = [
 					type: "boolean",
 					description: "Restrict results to strictly Pareto-optimal candidates",
 				},
+				prompt: {
+					type: "string",
+					description: "Optional user prompt text to auto-classify (mechanical/standard/hard) via Jev/System One or conservative heuristic",
+				},
+				contextTokens: {
+					type: "number",
+					description: "Warm conversation context tokens (enables deterministic cache-miss math when currentProvider & currentModelId are set)",
+				},
+				currentProvider: {
+					type: "string",
+					description: "Currently warm provider ID for cache-aware switching (e.g. anthropic)",
+				},
+				currentModelId: {
+					type: "string",
+					description: "Currently warm model ID for cache-aware switching (e.g. claude-opus-5-5)",
+				},
+				currentEffort: {
+					type: "string",
+					enum: [...EFFORT_ORDER],
+					description: "Current reasoning effort level on the warm model",
+				},
+				previousTurnHadError: {
+					type: "boolean",
+					description: "If true, escalates to hard preset and avoids downgrading",
+				},
 				limit: {
 					type: "number",
 					description: "Max ranked alternatives to include (default 8)",
@@ -123,10 +153,21 @@ const TOOLS = [
 		description: "Show all active cooldowns and latest observed 5h/7d provider rate-limit headers.",
 		inputSchema: { type: "object", properties: {} },
 	},
+	{
+		name: "pareto_report",
+		description: "Show Shadow Mode & Auto-Route telemetry summary (task class distribution, cache misses avoided, counterfactual savings, and implicit correction rates).",
+		inputSchema: {
+			type: "object",
+			properties: {
+				sinceDays: { type: "number", description: "Optional rolling window in days (e.g. 7)" },
+			},
+		},
+	},
 ];
 
 let cachedEngine: ParetoEngine | null = null;
 const limitStore = new LimitStore();
+const telemetryStore = new TelemetryStore();
 
 async function getEngine(refresh = false): Promise<ParetoEngine> {
 	const cfg = loadConfig({ mode: "meta" });
@@ -141,6 +182,23 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
 		limitStore.reload();
 		return {
 			content: [{ type: "text", text: limitStore.formatReport() }],
+		};
+	}
+
+	if (name === "pareto_report") {
+		const cfg = loadConfig({ mode: "meta" });
+		const sinceDays = typeof args.sinceDays === "number" && args.sinceDays > 0 ? args.sinceDays : undefined;
+		return {
+			content: [
+				{
+					type: "text",
+					text: telemetryStore.formatReport({
+						sinceDays,
+						mechanicalThreshold: cfg.autoRoute.mechanicalThreshold,
+						correctionThreshold: cfg.autoRoute.correctionThreshold,
+					}),
+				},
+			],
 		};
 	}
 
@@ -179,6 +237,52 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
 		const eng = await getEngine(Boolean(args.refresh));
 		limitStore.reload();
 		const cfg = eng.cfg;
+
+		const session: SessionContext | undefined =
+			typeof args.contextTokens === "number" ||
+			typeof args.currentModelId === "string" ||
+			typeof args.currentProvider === "string"
+				? {
+						currentProvider: typeof args.currentProvider === "string" ? args.currentProvider : undefined,
+						currentModelId: typeof args.currentModelId === "string" ? args.currentModelId : undefined,
+						currentEffort:
+							typeof args.currentEffort === "string" &&
+							(EFFORT_ORDER as readonly string[]).includes(args.currentEffort)
+								? (args.currentEffort as ThinkingLevel)
+								: undefined,
+						contextTokens: typeof args.contextTokens === "number" ? Math.max(0, args.contextTokens) : 0,
+						sharedCacheGroups: cfg.autoRoute.sharedCacheGroups,
+					}
+				: undefined;
+
+		let classification: TaskClassification | undefined;
+		let directiveReason: string | undefined;
+		let autoPreset: string | undefined;
+		let maxEffort: ThinkingLevel | undefined;
+		let minPerf: number | undefined =
+			typeof args.minPerf === "number" ? args.minPerf : cfg.defaultMinPerf ?? undefined;
+
+		if (typeof args.prompt === "string" && args.prompt.trim()) {
+			classification = await classifyTask(
+				{
+					prompt: args.prompt,
+					contextTokens: session?.contextTokens,
+					previousTurnHadError: Boolean(args.previousTurnHadError),
+				},
+				{
+					systemOneUrl: cfg.autoRoute.systemOneUrl,
+					classifierModel: cfg.autoRoute.classifierModel,
+				},
+			);
+			const dir = resolveAutoRouteDirective(classification, cfg, {
+				previousTurnHadError: Boolean(args.previousTurnHadError),
+			});
+			directiveReason = `${dir.effectiveClass} (${dir.reason})`;
+			autoPreset = dir.preset;
+			if (minPerf === undefined && dir.minPerf !== undefined) minPerf = dir.minPerf;
+			if (dir.maxEffort) maxEffort = dir.maxEffort;
+		}
+
 		const weights: Weights =
 			args.weights && typeof args.weights === "object"
 				? {
@@ -188,7 +292,9 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
 					}
 				: typeof args.preset === "string" && args.preset in cfg.presets
 					? cfg.presets[args.preset]
-					: cfg.weights;
+					: autoPreset && autoPreset in cfg.presets
+						? cfg.presets[autoPreset]
+						: cfg.weights;
 
 		const efforts = Array.isArray(args.efforts)
 			? (args.efforts.filter((e: unknown) =>
@@ -199,9 +305,11 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
 		const res = eng.route(eng.buildStandaloneCatalog(), {
 			weights,
 			poolFilter: typeof args.pool === "string" ? args.pool : undefined,
-			minPerf: typeof args.minPerf === "number" ? args.minPerf : cfg.defaultMinPerf ?? undefined,
+			minPerf,
 			efforts,
+			maxEffort,
 			frontierOnly: Boolean(args.frontierOnly),
+			session,
 			limitStore,
 		});
 
@@ -211,6 +319,8 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
 			selected: res.selected ? serializeCandidate(res.selected) : null,
 			chosenPool: res.chosenPool,
 			weights,
+			...(classification ? { classification, directiveReason } : {}),
+			...(session ? { session } : {}),
 			skippedPools: res.skippedPools,
 			parkedCount: res.parkedModels.length,
 			candidates: ranked.slice(0, limit).map(serializeCandidate),

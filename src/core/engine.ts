@@ -1,3 +1,4 @@
+import { evaluateCacheSwitch } from "./cache.ts";
 import type { RawDataset } from "./data.ts";
 import type { LimitStore } from "./limits.ts";
 import {
@@ -11,6 +12,8 @@ import {
 	type PoolConfig,
 	type RouteOptions,
 	type RouteResult,
+	type SessionContext,
+	type SwitchDecisionMode,
 	type TaskProfile,
 	type ThinkingLevel,
 	type Weights,
@@ -708,6 +711,7 @@ export class ParetoEngine {
 		pool: PoolConfig,
 		models: ModelDescriptor<TRef>[],
 		nowUtc: Date,
+		session?: SessionContext,
 	): Candidate<TRef>[] {
 		const excludeEfforts = new Set<ThinkingLevel>(pool.excludeEfforts ?? ["off", "minimal"]);
 
@@ -741,6 +745,9 @@ export class ParetoEngine {
 			effCost: number;
 			costLabel: string;
 			taskUsd: number | null;
+			cacheMissPenaltyUsd: number;
+			prefillPenaltySec: number;
+			decisionMode: SwitchDecisionMode;
 			tps: number | null;
 			ttft: number | null;
 			tokScale: number;
@@ -789,9 +796,21 @@ export class ParetoEngine {
 				for (const eff of efforts) {
 					const adj = this.epoch.getAdjustment(slug, eff, efforts);
 					const perf = Math.round(Math.max(0, Math.min(100, ceilingPerf + adj.perfDelta)) * 10) / 10;
-					const taskUsd = baseUsd * adj.verbosityMult * adj.costRatio;
+					const cacheEval = evaluateCacheSwitch({
+						session,
+						targetProvider: m.provider,
+						targetModelId: m.id,
+						targetEffort: eff,
+						targetInputPrice: inP,
+						targetCacheReadPrice: cacheP,
+						targetCacheWritePrice: m.cost?.cacheWrite ?? null,
+						defaultSharedGroups: this.cfg.autoRoute.sharedCacheGroups,
+					});
+					const missUsd = cacheEval.cacheMissPenaltyUsd * mult;
+					const taskUsd = baseUsd * adj.verbosityMult * adj.costRatio + missUsd;
 					const burnPct = (100 * taskUsd) / Math.max(remainingUsd, 0.01);
 					const multTag = mult > 1 ? ` ${mult.toFixed(0)}x` : "";
+					const missTag = missUsd >= 0.005 ? " +miss" : "";
 					rawItems.push({
 						model: m,
 						effort: eff,
@@ -802,8 +821,11 @@ export class ParetoEngine {
 						benchCount,
 						details,
 						effCost: burnPct,
-						costLabel: `${burnPct.toFixed(3)}%/t ($${capUsd}${multTag})`,
+						costLabel: `${burnPct.toFixed(3)}%/t ($${capUsd}${multTag}${missTag})`,
 						taskUsd,
+						cacheMissPenaltyUsd: missUsd,
+						prefillPenaltySec: cacheEval.prefillPenaltySec,
+						decisionMode: cacheEval.decisionMode,
 						tps: sp.tps,
 						ttft: sp.ttft,
 						tokScale: adj.verbosityMult * adj.tokRatio,
@@ -813,21 +835,35 @@ export class ParetoEngine {
 			} else if (pool.costMode === "subscription") {
 				const inP = modelIn ?? benchPrice?.input ?? 2;
 				const outP = modelOut ?? benchPrice?.output ?? 10;
+				const cacheP = modelCache ?? benchPrice?.cacheRead ?? null;
+				const refBaselineUsd = estimateTaskUsd(4, 20, 0.2, this.cfg.taskProfile);
 				const baseQw =
 					pool.quotaWeights?.[m.id] ??
 					Math.max(
 						0.05,
-						estimateTaskUsd(inP, outP, modelCache ?? benchPrice?.cacheRead ?? null, this.cfg.taskProfile) /
-							estimateTaskUsd(4, 20, 0.2, this.cfg.taskProfile),
+						estimateTaskUsd(inP, outP, cacheP, this.cfg.taskProfile) / refBaselineUsd,
 					);
 
 				for (const eff of efforts) {
 					const adj = this.epoch.getAdjustment(slug, eff, efforts);
 					const perf = Math.round(Math.max(0, Math.min(100, ceilingPerf + adj.perfDelta)) * 10) / 10;
-					const effQw =
+					const cacheEval = evaluateCacheSwitch({
+						session,
+						targetProvider: m.provider,
+						targetModelId: m.id,
+						targetEffort: eff,
+						targetInputPrice: inP,
+						targetCacheReadPrice: cacheP,
+						targetCacheWritePrice: m.cost?.cacheWrite ?? null,
+						defaultSharedGroups: this.cfg.autoRoute.sharedCacheGroups,
+					});
+					const baseEffQw =
 						pool.useEpochCostForQuota && anchorUsd && adj.epochCostUsd !== null
 							? adj.epochCostUsd / anchorUsd
 							: baseQw * adj.costRatio;
+					const penaltyQw = cacheEval.cacheMissPenaltyUsd / Math.max(refBaselineUsd, 0.05);
+					const effQw = baseEffQw + penaltyQw;
+					const missTag = cacheEval.cacheMissPenaltyUsd >= 0.005 ? " +miss" : "";
 					rawItems.push({
 						model: m,
 						effort: eff,
@@ -838,8 +874,12 @@ export class ParetoEngine {
 						benchCount,
 						details,
 						effCost: effQw,
-						costLabel: `${effQw.toFixed(2)}x quota`,
-						taskUsd: adj.epochCostUsd,
+						costLabel: `${effQw.toFixed(2)}x quota${missTag}`,
+						taskUsd:
+							adj.epochCostUsd !== null ? adj.epochCostUsd + cacheEval.cacheMissPenaltyUsd : null,
+						cacheMissPenaltyUsd: cacheEval.cacheMissPenaltyUsd,
+						prefillPenaltySec: cacheEval.prefillPenaltySec,
+						decisionMode: cacheEval.decisionMode,
 						tps: sp.tps,
 						ttft: sp.ttft,
 						tokScale: adj.verbosityMult * adj.tokRatio,
@@ -856,7 +896,21 @@ export class ParetoEngine {
 				for (const eff of efforts) {
 					const adj = this.epoch.getAdjustment(slug, eff, efforts);
 					const perf = Math.round(Math.max(0, Math.min(100, ceilingPerf + adj.perfDelta)) * 10) / 10;
-					const taskUsd = baseUsd * adj.verbosityMult * adj.costRatio;
+					const cacheEval = evaluateCacheSwitch({
+						session,
+						targetProvider: m.provider,
+						targetModelId: m.id,
+						targetEffort: eff,
+						targetInputPrice: inP,
+						targetCacheReadPrice: cacheP,
+						targetCacheWritePrice: m.cost?.cacheWrite ?? null,
+						defaultSharedGroups: this.cfg.autoRoute.sharedCacheGroups,
+					});
+					const taskUsd = baseUsd * adj.verbosityMult * adj.costRatio + cacheEval.cacheMissPenaltyUsd;
+					const missTag =
+						cacheEval.cacheMissPenaltyUsd >= 0.005
+							? ` (+$${cacheEval.cacheMissPenaltyUsd.toFixed(2)} miss)`
+							: "";
 					rawItems.push({
 						model: m,
 						effort: eff,
@@ -867,8 +921,11 @@ export class ParetoEngine {
 						benchCount,
 						details,
 						effCost: taskUsd,
-						costLabel: `$${taskUsd.toFixed(3)}/t`,
+						costLabel: `$${taskUsd.toFixed(3)}/t${missTag}`,
 						taskUsd,
+						cacheMissPenaltyUsd: cacheEval.cacheMissPenaltyUsd,
+						prefillPenaltySec: cacheEval.prefillPenaltySec,
+						decisionMode: cacheEval.decisionMode,
 						tps: sp.tps,
 						ttft: sp.ttft,
 						tokScale: adj.verbosityMult * adj.tokRatio,
@@ -889,7 +946,8 @@ export class ParetoEngine {
 			const timeEstimated = it.tps === null;
 			const tpsEff = it.tps ?? fallbackTps;
 			const ttftEff = it.ttft ?? fallbackTtft;
-			const estTimeSec = estimateTimeSec(tpsEff, ttftEff, this.cfg.taskProfile, it.tokScale);
+			const estTimeSec =
+				estimateTimeSec(tpsEff, ttftEff, this.cfg.taskProfile, it.tokScale) + it.prefillPenaltySec;
 			return {
 				pool: pool.name,
 				costMode: pool.costMode,
@@ -904,6 +962,8 @@ export class ParetoEngine {
 				effectiveCost: it.effCost,
 				costLabel: it.costLabel,
 				taskUsd: it.taskUsd,
+				cacheMissPenaltyUsd: it.cacheMissPenaltyUsd,
+				decisionMode: it.decisionMode,
 				tps: it.tps,
 				ttft: it.ttft,
 				estTimeSec,
@@ -967,10 +1027,33 @@ export class ParetoEngine {
 		let chosenPool: string | null = null;
 
 		for (const { pool, models } of targetPools) {
-			let cands = this.buildPoolCandidates(pool, models, nowUtc);
+			let cands = this.buildPoolCandidates(pool, models, nowUtc, opts.session);
 			if (opts.efforts && opts.efforts.length > 0) {
 				const allowed = new Set(opts.efforts);
 				cands = cands.filter((c) => allowed.has(c.effort));
+			}
+			if (opts.maxEffort) {
+				const maxIdx = EFFORT_ORDER.indexOf(opts.maxEffort);
+				if (maxIdx >= 0) {
+					const byModel = new Map<string, Candidate<TRef>[]>();
+					for (const c of cands) {
+						const k = `${c.model.provider}/${c.model.id}`;
+						const arr = byModel.get(k) ?? [];
+						arr.push(c);
+						byModel.set(k, arr);
+					}
+					const capped: Candidate<TRef>[] = [];
+					for (const group of byModel.values()) {
+						const within = group.filter((c) => EFFORT_ORDER.indexOf(c.effort) <= maxIdx);
+						if (within.length > 0) {
+							capped.push(...within);
+						} else {
+							group.sort((a, b) => EFFORT_ORDER.indexOf(a.effort) - EFFORT_ORDER.indexOf(b.effort));
+							capped.push(group[0]);
+						}
+					}
+					cands = capped;
+				}
 			}
 			if (opts.minPerf !== undefined) {
 				cands = cands.filter((c) => c.perfScore >= opts.minPerf!);
@@ -1076,6 +1159,8 @@ export function serializeCandidate<TRef>(c: Candidate<TRef>): Record<string, unk
 		effectiveCost: Math.round(c.effectiveCost * 1_000_000) / 1_000_000,
 		costLabel: c.costLabel,
 		taskUsd: c.taskUsd !== null ? Math.round(c.taskUsd * 100_000) / 100_000 : null,
+		cacheMissPenaltyUsd: Math.round(c.cacheMissPenaltyUsd * 100_000) / 100_000,
+		decisionMode: c.decisionMode,
 		tokensPerSecond: c.tps,
 		ttftSec: c.ttft,
 		estTimeSec: Math.round(c.estTimeSec * 10) / 10,

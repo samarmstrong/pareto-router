@@ -24,6 +24,10 @@ Most model routers rely on chat Elo and per-token list price. Agentic coding beh
    - **Priority 3 (`payg`):** True API pricing across Google Vertex, Anthropic API, OpenAI API, and OpenRouter.
    - **Shared `~/.pareto-router/limits.json`:** Model-scoped (e.g. Fable weekly cap) and provider-scoped (e.g. 5h session cap) cooldowns shared across all harnesses.
 4. **Configurable 3-axis weights:** `performance / cost / time` (default `60 / 25 / 15`) with presets (`balanced`, `hard`, `fast`, `stretch`) and `--min-perf` pool escalation.
+5. **Cache-aware mid-session switching & Shadow Mode classifier:**
+   - Deterministically prices prompt-cache misses (`contextTokens × (freshInput - cacheRead)`) and shared-cache families (e.g. Anthropic Fable ↔ Opus), preferring warm `reasoning_effort` shifts (`xhigh` → `low`) over cold switches when context is deep.
+   - Optional decoupled task classifier (Pi-native Jev 1.14 / Gemini Decision 1 / GPT-6 Luna via `modelRegistry.classify()`, direct System One REST, or conservative heuristic) with asymmetric confidence gating (`P(mechanical) >= 0.90` to downgrade; automatic escalation on errors or user corrections).
+   - Opt-in `shadow` mode logs counterfactual savings and implicit next-turn correction rates to `~/.pareto-router/telemetry.jsonl` so you can validate routing on your own repos before turning on `effort-only` or `auto`.
 
 ---
 
@@ -32,14 +36,17 @@ Most model routers rely on chat Elo and per-token list price. Agentic coding beh
 ```text
 src/
 ├── core/                  # 100% harness-agnostic, zero-dependency core
-│   ├── types.ts           # ModelDescriptor, Candidate, Weights, PoolConfig
+│   ├── types.ts           # ModelDescriptor, Candidate, Weights, PoolConfig, Telemetry
 │   ├── config.ts          # ~/.pareto-router/config.json + project overrides
 │   ├── zip.ts             # Zero-dep ZIP & CSV reader for Epoch AI
 │   ├── data.ts            # Parallel cached fetcher (~/.pareto-router/cache/)
 │   ├── limits.ts          # Cross-harness cooldowns (~/.pareto-router/limits.json)
+│   ├── cache.ts           # Deterministic mid-session prompt-cache miss & shared-family math
+│   ├── classifier.ts      # Decoupled Jev / System One / heuristic task & correction classifier
+│   ├── telemetry.ts       # Append-only shadow/auto telemetry (~/.pareto-router/telemetry.jsonl)
 │   └── engine.ts          # BenchLM aligner + Epoch effort curves + 3D Pareto ranker
 └── adapters/
-    ├── pi/index.ts        # Pi extension (TUI picker, /pareto, 429 auto-fallback)
+    ├── pi/index.ts        # Pi extension (TUI picker, /pareto, shadow/effort-only/auto, 429 fallback)
     ├── cli/index.ts       # Standalone CLI (pareto-router)
     ├── mcp/index.ts       # Stdio MCP server (pareto-router-mcp)
     └── opencode/index.ts  # OpenCode plugin & model picker helper
@@ -63,6 +70,8 @@ pi install git:github.com/samarmstrong/pareto-router
 Inside Pi:
 - `/pareto` or `Ctrl+Shift+R` — interactive Pareto picker (`Tab`/`1-4` presets, `p` pools, `f` frontier-only, `Enter` switches model + thinking level)
 - `/pareto hard` | `/pareto 60 20 20` | `/pareto --min-perf 82`
+- `/pareto mode shadow` | `/pareto mode effort-only` | `/pareto mode auto` | `/pareto mode off`
+- `/pareto report [days]` — shadow/auto telemetry, cache misses avoided, counterfactual savings, and implicit correction rates
 - `/pareto park fable 7d` | `/pareto park anthropic 5h` | `/pareto limits` | `/pareto unpark all`
 - `/pareto inspect [model]`
 - `pi --pareto balanced`
@@ -72,10 +81,12 @@ Inside Pi:
 ```bash
 npx -y pareto-router                                 # Default 60/25/15 route
 npx -y pareto-router --preset hard --min-perf 82
+npx -y pareto-router --pool payg --ctx 180000 --current anthropic/claude-opus-5-5@xhigh --prompt "yes, commit and push"
 npx -y pareto-router compare --pool subs
 npx -y pareto-router inspect gemini-4-neon
 npx -y pareto-router park fable 7d
 npx -y pareto-router limits
+npx -y pareto-router report 7
 npx -y pareto-router --json
 ```
 
@@ -94,7 +105,7 @@ Register the stdio MCP server with zero cloning:
 }
 ```
 
-Tools exposed: `pareto_route`, `pareto_inspect`, `pareto_park`, `pareto_unpark`, `pareto_limits`.
+Tools exposed: `pareto_route`, `pareto_inspect`, `pareto_park`, `pareto_unpark`, `pareto_limits`, `pareto_report`.
 
 ---
 
