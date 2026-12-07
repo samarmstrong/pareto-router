@@ -44,7 +44,7 @@ const TOOLS = [
 				preset: {
 					type: "string",
 					enum: ["balanced", "hard", "fast", "stretch"],
-					description: "Named weight preset (default: balanced 40/40/20)",
+					description: "Named weight preset (default: balanced 45/40/15)",
 				},
 				weights: {
 					type: "object",
@@ -182,9 +182,9 @@ async function handleToolCall(name: string, args: Record<string, any> = {}) {
 		const weights: Weights =
 			args.weights && typeof args.weights === "object"
 				? {
-						performance: Number(args.weights.performance ?? 40),
+						performance: Number(args.weights.performance ?? 45),
 						cost: Number(args.weights.cost ?? 40),
-						time: Number(args.weights.time ?? 20),
+						time: Number(args.weights.time ?? 15),
 					}
 				: typeof args.preset === "string" && args.preset in cfg.presets
 					? cfg.presets[args.preset]

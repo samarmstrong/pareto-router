@@ -94,9 +94,9 @@ export const PI_DEFAULT_POOLS: PoolConfig[] = [
 
 export function makeDefaultConfig(mode: "meta" | "pi" = "meta"): ParetoConfig {
 	return {
-		weights: { performance: 40, cost: 40, time: 20 },
+		weights: { performance: 45, cost: 40, time: 15 },
 		presets: {
-			balanced: { performance: 40, cost: 40, time: 20 },
+			balanced: { performance: 45, cost: 40, time: 15 },
 			hard: { performance: 70, cost: 15, time: 15 },
 			fast: { performance: 35, cost: 15, time: 50 },
 			stretch: { performance: 30, cost: 60, time: 10 },

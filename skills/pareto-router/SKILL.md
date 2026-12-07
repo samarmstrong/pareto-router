@@ -18,7 +18,7 @@ npx -y pareto-router route --weights 60,20,20 --pool subs --json
 ```
 
 Presets (Performance / Cost / Time):
-- `balanced`: `40 / 40 / 20` — everyday coding
+- `balanced`: `45 / 40 / 15` — everyday coding
 - `hard`: `70 / 15 / 15` — complex multi-file refactors, architecture, debugging
 - `fast`: `35 / 15 / 50` — tight iteration loops
 - `stretch`: `30 / 60 / 10` — preserve quota / minimize spend

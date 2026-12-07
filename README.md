@@ -23,7 +23,7 @@ Most model routers rely on chat Elo and per-token list price. Agentic coding beh
    - **Priority 2 (`subs`):** Subsidized pools (e.g. Claude Code & Codex on the same tier in meta-harness mode; `anthropic` stays in `payg` inside Pi since Pi uses API keys).
    - **Priority 3 (`payg`):** True API pricing across Google Vertex, Anthropic API, OpenAI API, and OpenRouter.
    - **Shared `~/.pareto-router/limits.json`:** Model-scoped (e.g. Fable weekly cap) and provider-scoped (e.g. 5h session cap) cooldowns shared across all harnesses.
-4. **Configurable 3-axis weights:** `performance / cost / time` (default `40 / 40 / 20`) with presets (`balanced`, `hard`, `fast`, `stretch`) and `--min-perf` pool escalation.
+4. **Configurable 3-axis weights:** `performance / cost / time` (default `45 / 40 / 15`) with presets (`balanced`, `hard`, `fast`, `stretch`) and `--min-perf` pool escalation.
 
 ---
 
@@ -70,7 +70,7 @@ Inside Pi:
 ### 2. Standalone CLI
 
 ```bash
-npx -y pareto-router                                 # Default 40/40/20 route
+npx -y pareto-router                                 # Default 45/40/15 route
 npx -y pareto-router --preset hard --min-perf 82
 npx -y pareto-router compare --pool subs
 npx -y pareto-router inspect gemini-4-neon
