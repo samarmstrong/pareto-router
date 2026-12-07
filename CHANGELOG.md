@@ -2,7 +2,9 @@
 
 ## 0.1.2 - 2026-12-07
 
-- Rebalance default weights and the `balanced` preset from `40 / 40 / 20` to `45 / 40 / 15` (performance / cost / time): performance first, cost second, speed last. Existing config files that already pin `weights` or `presets.balanced` are not changed.
+- Rebalance default weights and the `balanced` preset from `40 / 40 / 20` to `60 / 25 / 15` (performance / cost / time): performance first, cost second, speed last.
+- Raise the `hard` preset from `70 / 15 / 15` to `80 / 12 / 8`.
+- Existing config files that already pin `weights` or `presets` are not changed.
 
 ## 0.1.1 - 2026-12-05
 

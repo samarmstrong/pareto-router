@@ -21,7 +21,7 @@ import {
 function parseWeights(raw: string): Weights {
 	const parts = raw.split(",").map((s) => Number(s.trim()));
 	if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n) || n < 0) || parts[0] + parts[1] + parts[2] <= 0) {
-		throw new Error(`Invalid --weights "${raw}". Expected e.g. 45,40,15`);
+		throw new Error(`Invalid --weights "${raw}". Expected e.g. 60,25,15`);
 	}
 	return { performance: parts[0], cost: parts[1], time: parts[2] };
 }
