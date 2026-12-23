@@ -609,7 +609,7 @@ export class ParetoEngine {
 	 * - Live OpenCode Go chat models
 	 * - Claude Code subscription lineup
 	 * - Codex subscription lineup
-	 * - Major PAYG frontier models (Gemini 4, Claude 5.5/Fable, GPT-6.2, DeepSeek, Kimi, Qwen)
+	 * - Major PAYG frontier models (Gemini 4, Claude 5.6/5.5/Fable, GPT-6.3/6.2, DeepSeek, Kimi, Qwen)
 	 */
 	buildStandaloneCatalog(): ModelDescriptor[] {
 		const out: ModelDescriptor[] = [];
@@ -632,12 +632,25 @@ export class ParetoEngine {
 		}
 
 		// 2. Claude Code subscription lineup
-		for (const id of ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]) {
+		for (const id of [
+			"claude-opus-5-6",
+			"claude-sonnet-5-6",
+			"claude-fable-5-2",
+			"claude-opus-5-5",
+			"claude-sonnet-5-5",
+			"claude-haiku-5-5",
+		]) {
 			out.push({ provider: "claude-code", id, name: id, reasoning: true });
 		}
 
 		// 3. Codex subscription lineup
-		for (const id of ["gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-1-sol", "gpt-6-1-terra"]) {
+		for (const id of [
+			"gpt-6.3-astra",
+			"gpt-6.2-astra",
+			"gpt-6.2-sol",
+			"gpt-6.1-sol",
+			"gpt-6.1-terra",
+		]) {
 			out.push({ provider: "codex", id, name: id, reasoning: true });
 		}
 
@@ -647,12 +660,15 @@ export class ParetoEngine {
 			["google-vertex", "gemini-4-carbon"],
 			["google-vertex", "gemini-4-hydrogen"],
 			["google-vertex", "gemini-4-argon"],
+			["anthropic", "claude-opus-5-6"],
+			["anthropic", "claude-sonnet-5-6"],
 			["anthropic", "claude-fable-5-2"],
 			["anthropic", "claude-opus-5-5"],
 			["anthropic", "claude-sonnet-5-5"],
 			["anthropic", "claude-haiku-5-5"],
-			["openai", "gpt-6-2-sol"],
-			["openai", "gpt-6-2-astra"],
+			["openai", "gpt-6.3-astra"],
+			["openai", "gpt-6.2-sol"],
+			["openai", "gpt-6.2-astra"],
 			["openrouter", "deepseek-v4.1-flash"],
 			["openrouter", "kimi-k3.1-pro"],
 			["openrouter", "qwen4-max"],

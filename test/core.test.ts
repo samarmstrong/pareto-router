@@ -606,4 +606,18 @@ describe("pareto-router core", () => {
 			rmSync(tmp, { recursive: true, force: true });
 		}
 	});
+
+	it("standalone catalog includes latest Claude 5.6, GPT-6.3, and Gemini 4 models", () => {
+		const cfg = makeDefaultConfig("meta");
+		const eng = new ParetoEngine(makeFixtureDataset(), cfg);
+		const ids = new Set(eng.buildStandaloneCatalog().map((m) => `${m.provider}/${m.id}`));
+
+		assert.ok(ids.has("claude-code/claude-opus-5-6"));
+		assert.ok(ids.has("claude-code/claude-sonnet-5-6"));
+		assert.ok(ids.has("codex/gpt-6.3-astra"));
+		assert.ok(ids.has("codex/gpt-6.2-sol"));
+		assert.ok(ids.has("google-vertex/gemini-4-neon"));
+		assert.ok(ids.has("anthropic/claude-opus-5-6"));
+		assert.ok(ids.has("openai/gpt-6.3-astra"));
+	});
 });
